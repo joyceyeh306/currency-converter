@@ -213,7 +213,7 @@ public final class MainActivity extends Activity {
         LinearLayout header=row();
         TextView title=text("🐾 ㄚ喬計步器",22,PURPLE,true);
         header.addView(title,new LinearLayout.LayoutParams(0,dp(52),1));
-        TextView v=text("004",12,MUTED,false);
+        TextView v=text("005",12,MUTED,false);
         LinearLayout.LayoutParams versionParams=new LinearLayout.LayoutParams(-2,-2);
         versionParams.rightMargin=dp(8);
         header.addView(v,versionParams);
@@ -465,21 +465,34 @@ public final class MainActivity extends Activity {
         LinearLayout chartCard=card(WHITE);
         TextView chartTitle=text("每小時步數波型圖",18,PURPLE,true);
         add(chartCard,chartTitle,-1,38);
+        long knownSum=0;
+        for(long recorded:hours)knownSum+=recorded;
+        long unknown=HourlyMath.unknown(total,hours);
         if(hasHourly) {
             HourlyWaveView wave=new HourlyWaveView(this);
             wave.setHourly(hours);
             add(chartCard,wave,-1,232);
-            long sumHours=0;
-            for(long v:hours)sumHours+=v;
-            TextView count=text("時段已記錄 "+fmt(sumHours)+" 步",14,INK,true);
+            TextView count=text("已歸入時段 "+fmt(knownSum)+" 步",14,INK,true);
             add(chartCard,count,-1,35);
-            TextView caveat=text("波型圖依每一步的感測器時間繪製，和每日累積步數分開記錄。若有系統中斷，時段合計可能與當日總步數不同。",12,MUTED,false);
+            TextView unallocated=text("無法確認時段 "+fmt(unknown)+" 步",14,PURPLE,true);
+            add(chartCard,unallocated,-1,34);
+            if(knownSum>total) {
+                TextView mismatch=text("分時紀錄比每日總步數多，感測器資料不一致；請以每日總步數為準。",12,MUTED,false);
+                add(chartCard,mismatch,-1,-2);
+                gap(chartCard,8);
+            }
+            TextView caveat=text("005 同時參考逐步事件與短間隔的累積步數，同一時段不把兩種感測器的數字相加。無法確認時間的步數不會硬塞進波型圖，圖上的 0 也可能代表漏記。",12,MUTED,false);
             caveat.setLineSpacing(dp(2),1f);add(chartCard,caveat,-1,-2);
         } else {
             TextView empty=text("這一天尚未有每小時步數資料",16,INK,true);
             empty.setGravity(Gravity.CENTER);add(chartCard,empty,-1,70);
-            TextView why=text("004 版開始才會記錄實際步行時間，無法從舊的每日總步數回推波型。",13,MUTED,false);
+            TextView why=text("004 版開始才有逐時紀錄，005 新增累積計步器輔助記錄。舊紀錄無法回推真實時段。",13,MUTED,false);
             why.setLineSpacing(dp(3),1f);add(chartCard,why,-1,-2);
+            if(hasDay && total>0) {
+                gap(chartCard,8);
+                TextView missing=text("無法確認時段 "+fmt(total)+" 步",14,PURPLE,true);
+                add(chartCard,missing,-1,34);
+            }
             if(day.equals(LocalDate.now()) && !StepService.hourlySensorReady) {
                 gap(chartCard,10);
                 TextView status=text("時段感測器尚未啟動；每日計步仍維持原有方式。",12,PURPLE,false);
@@ -490,7 +503,7 @@ public final class MainActivity extends Activity {
         if(hasHourly) {
             LinearLayout lines=card(LILAC);
             infoRow(lines,"24 小時步數明細",
-                    "這些數字只來自 STEP_DETECTOR 的實際步伐事件。沒有記錄到事件的時段顯示 0，但若手機限制背景紀錄，不能據此判定當時完全沒有走路。");
+                    "005 結合逐步事件和時間可靠的累積計步器增量，重疊的步數不重複相加。背景中斷或較長時間空窗的步數會列為『無法確認時段』。0 不一定代表完全沒走路。");
             gap(lines,7);
             for(int at=0;at<24;at+=2) {
                 LinearLayout row=row();

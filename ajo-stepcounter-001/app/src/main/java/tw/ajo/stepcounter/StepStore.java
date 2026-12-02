@@ -19,7 +19,7 @@ import java.util.Map;
 /** All counts and sensor baselines are saved in the SAME SQLite transaction. */
 public final class StepStore extends SQLiteOpenHelper {
     private static final String DATABASE = "ajo_steps.db";
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
     private final Context context;
 
     public StepStore(Context c) {
@@ -30,19 +30,24 @@ public final class StepStore extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE days(day TEXT PRIMARY KEY NOT NULL, steps INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE state(k TEXT PRIMARY KEY NOT NULL, v TEXT NOT NULL)");
         createHourlyTable(db);
+        createCounterHourlyTable(db);
     }
     private static void createHourlyTable(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE IF NOT EXISTS hourly(" +
                 "day TEXT NOT NULL, hour INTEGER NOT NULL, steps INTEGER NOT NULL DEFAULT 0," +
                 "PRIMARY KEY(day,hour))");
     }
+    private static void createCounterHourlyTable(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS counter_hourly(" +
+                "day TEXT NOT NULL, hour INTEGER NOT NULL, steps INTEGER NOT NULL DEFAULT 0," +
+                "PRIMARY KEY(day,hour))");
+    }
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        if(oldVersion==1 && newVersion>=2) {
-            // Non-destructive migration: the entire 003 'days' and 'state' tables stay intact.
-            createHourlyTable(db);
-            return;
-        }
-        throw new IllegalStateException("No migration defined: "+oldVersion+" to "+newVersion);
+        // All migrations are additive; never delete the existing daily history.
+        if(oldVersion>=1 && oldVersion<2 && newVersion>=2) createHourlyTable(db);
+        if(oldVersion>=1 && oldVersion<3 && newVersion>=3) createCounterHourlyTable(db);
+        if(oldVersion<1 || newVersion>3)
+            throw new IllegalStateException("Unsupported migration: "+oldVersion+" to "+newVersion);
     }
     private static String getState(SQLiteDatabase db, String key) {
         try (Cursor c=db.rawQuery("SELECT v FROM state WHERE k=?",new String[]{key})) {
@@ -85,16 +90,30 @@ public final class StepStore extends SQLiteOpenHelper {
             long oldCounter=parseLong(getState(db,"counter"),-1);
             long delta=StepMath.newSteps(oldBoot,oldCounter,boot,counter);
             String oldDay=getState(db,"day");
+            long previousNs=parseLong(getState(db,"sample_elapsed_ns"),-1);
+            long previousWall=parseLong(getState(db,"sample_time"),-1);
             db.execSQL("INSERT OR IGNORE INTO days(day,steps) VALUES(?,0)",new Object[]{day});
             if(delta>0) {
                 db.execSQL("UPDATE days SET steps=steps+? WHERE day=?",new Object[]{delta,day});
                 if(!oldDay.isEmpty()&&!oldDay.equals(day))
                     putState(db,"boundary_warning",day);
+                // Counter timestamps are of LAST step only. Add to a specific hour
+                // only if the previous and current counter samples are close and
+                // both in that same hour. Otherwise the delta stays unallocated.
+                if(HourlyMath.reliable(boot.equals(oldBoot),previousNs,eventElapsedNanos,
+                        previousWall,eventTime,delta,ZoneId.systemDefault())) {
+                    int hour=Instant.ofEpochMilli(eventTime).atZone(ZoneId.systemDefault()).getHour();
+                    db.execSQL("INSERT OR IGNORE INTO counter_hourly(day,hour,steps) VALUES(?,?,0)",
+                            new Object[]{day,hour});
+                    db.execSQL("UPDATE counter_hourly SET steps=steps+? WHERE day=? AND hour=?",
+                            new Object[]{delta,day,hour});
+                }
             }
             putState(db,"boot",boot);
             putState(db,"counter",Long.toString(counter));
             putState(db,"day",day);
             putState(db,"sample_time",Long.toString(eventTime));
+            putState(db,"sample_elapsed_ns",Long.toString(eventElapsedNanos));
             db.setTransactionSuccessful();
             total=readDay(db,LocalDate.now().toString());
         } finally { db.endTransaction(); store.close(); }
@@ -111,7 +130,7 @@ public final class StepStore extends SQLiteOpenHelper {
         SQLiteDatabase db=store.getWritableDatabase();
         db.beginTransaction();
         try {
-            db.delete("state","k IN (?,?)",new String[]{"boot","counter"});
+            db.delete("state","k IN (?,?,?)",new String[]{"boot","counter","sample_elapsed_ns"});
             db.setTransactionSuccessful();
         } finally { db.endTransaction();store.close(); }
     }
@@ -125,7 +144,7 @@ public final class StepStore extends SQLiteOpenHelper {
      * This writes an independent per-hour series WITHOUT changing the daily total.
      * Sensor gaps are not interpolated or backfilled.
      */
-    public static synchronized void recordDetector(Context context,long eventElapsedNanos) {
+    public synchronized void recordDetectorEvent(long eventElapsedNanos) {
         if(eventElapsedNanos<=0) return;
         long lag=SystemClock.elapsedRealtimeNanos()-eventElapsedNanos;
         if(lag<0 || lag>7L*86400000000000L) return;
@@ -133,19 +152,23 @@ public final class StepStore extends SQLiteOpenHelper {
         java.time.ZonedDateTime when=Instant.ofEpochMilli(eventTime).atZone(ZoneId.systemDefault());
         String day=when.toLocalDate().toString();
         int hour=when.getHour();
+        // Keep this SQLiteOpenHelper open in the foreground service, rather
+        // than reopening and closing the database for every individual step.
+        SQLiteDatabase db=getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.execSQL("INSERT OR IGNORE INTO days(day,steps) VALUES(?,0)",
+                new Object[]{day});
+            db.execSQL("INSERT OR IGNORE INTO hourly(day,hour,steps) VALUES(?,?,0)",
+                new Object[]{day,hour});
+            db.execSQL("UPDATE hourly SET steps=steps+1 WHERE day=? AND hour=?",
+                new Object[]{day,hour});
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+    }
+    public static synchronized void recordDetector(Context context,long eventElapsedNanos) {
         try(StepStore store=new StepStore(context)) {
-            SQLiteDatabase db=store.getWritableDatabase();
-            db.beginTransaction();
-            try {
-                // Maintain a day row even if the step detector fires before STEP_COUNTER.
-                db.execSQL("INSERT OR IGNORE INTO days(day,steps) VALUES(?,0)",
-                    new Object[]{day});
-                db.execSQL("INSERT OR IGNORE INTO hourly(day,hour,steps) VALUES(?,?,0)",
-                    new Object[]{day,hour});
-                db.execSQL("UPDATE hourly SET steps=steps+1 WHERE day=? AND hour=?",
-                    new Object[]{day,hour});
-                db.setTransactionSuccessful();
-            } finally { db.endTransaction(); }
+            store.recordDetectorEvent(eventElapsedNanos);
         }
     }
     public synchronized long[] hourly(LocalDate date) {
@@ -158,11 +181,24 @@ public final class StepStore extends SQLiteOpenHelper {
                 if(at>=0&&at<24) h[at]=c.getLong(1);
             }
         }
+        try(Cursor c=getReadableDatabase().rawQuery(
+                "SELECT hour,steps FROM counter_hourly WHERE day=? ORDER BY hour",
+                new String[]{date.toString()})) {
+            while(c.moveToNext()) {
+                int at=c.getInt(0);
+                if(at>=0&&at<24) h[at]=HourlyMath.observed(h[at],c.getLong(1));
+            }
+        }
         return h;
     }
     public synchronized boolean hasHourly(LocalDate date) {
         try(Cursor c=getReadableDatabase().rawQuery(
                 "SELECT 1 FROM hourly WHERE day=? LIMIT 1",
+                new String[]{date.toString()})) {
+            if(c.moveToFirst())return true;
+        }
+        try(Cursor c=getReadableDatabase().rawQuery(
+                "SELECT 1 FROM counter_hourly WHERE day=? LIMIT 1",
                 new String[]{date.toString()})) {
             return c.moveToFirst();
         }
@@ -194,7 +230,7 @@ public final class StepStore extends SQLiteOpenHelper {
         SQLiteDatabase db=getReadableDatabase();
         JSONObject root=new JSONObject();
         root.put("format","ajo-stepcounter");
-        root.put("version",2);
+        root.put("version",3);
         root.put("exported_at",Instant.now().toString());
         JSONArray days=new JSONArray();
         try(Cursor c=db.rawQuery("SELECT day,steps FROM days ORDER BY day ASC",null)) {
@@ -215,13 +251,24 @@ public final class StepStore extends SQLiteOpenHelper {
             }
         }
         root.put("hourly",hours);
+        JSONArray trusted=new JSONArray();
+        try(Cursor c=db.rawQuery("SELECT day,hour,steps FROM counter_hourly ORDER BY day,hour",null)) {
+            while(c.moveToNext()) {
+                JSONObject point=new JSONObject();
+                point.put("day",c.getString(0));
+                point.put("hour",c.getInt(1));
+                point.put("steps",c.getLong(2));
+                trusted.put(point);
+            }
+        }
+        root.put("counter_hourly",trusted);
         return root;
     }
     /** Import replaces history. Baseline is discarded to prevent double-counting. */
     public static synchronized int restore(Context context,String json) throws JSONException {
         JSONObject root=new JSONObject(json);
         int backupVersion=root.optInt("version");
-        if(!"ajo-stepcounter".equals(root.optString("format"))||(backupVersion!=1 && backupVersion!=2))
+        if(!"ajo-stepcounter".equals(root.optString("format"))||(backupVersion!=1 && backupVersion!=2 && backupVersion!=3))
             throw new JSONException("檔案不是支援版本的ㄚ喬計步器備份");
         JSONArray days=root.getJSONArray("days");
         if(days.length()>30000) throw new JSONException("紀錄筆數過多");
@@ -241,7 +288,7 @@ public final class StepStore extends SQLiteOpenHelper {
             parsed.put(date,steps);
         }
         Map<String,Long> parsedHours=new HashMap<>();
-        if(backupVersion==2) {
+        if(backupVersion>=2) {
             JSONArray data=root.getJSONArray("hourly");
             if(data.length()>720000)throw new JSONException("時段資料筆數過多");
             for(int i=0;i<data.length();i++) {
@@ -262,6 +309,28 @@ public final class StepStore extends SQLiteOpenHelper {
                 if(parsedHours.put(key,steps)!=null)throw new JSONException("時段紀錄重複");
             }
         }
+        Map<String,Long> parsedCounterHours=new HashMap<>();
+        if(backupVersion==3) {
+            JSONArray data=root.getJSONArray("counter_hourly");
+            if(data.length()>720000)throw new JSONException("計步器時段紀錄筆數過多");
+            for(int i=0;i<data.length();i++) {
+                JSONObject point=data.getJSONObject(i);
+                String date=point.getString("day");
+                int hour=point.getInt("hour");
+                long steps=point.getLong("steps");
+                try {
+                    if(!LocalDate.parse(date).toString().equals(date))
+                        throw new IllegalArgumentException("Invalid date");
+                } catch(Exception invalid) {
+                    throw new JSONException("計步器時段日期無效: "+date);
+                }
+                if(hour<0||hour>23||steps<0||steps>10000000L||!parsed.containsKey(date))
+                    throw new JSONException("計步器時段資料無效");
+                String key=date+"|"+hour;
+                if(parsedCounterHours.put(key,steps)!=null)
+                    throw new JSONException("計步器時段紀錄重複");
+            }
+        }
         StepStore store=new StepStore(context);
         SQLiteDatabase db=store.getWritableDatabase();
         db.beginTransaction();
@@ -269,6 +338,7 @@ public final class StepStore extends SQLiteOpenHelper {
             db.delete("days",null,null);
             db.delete("state",null,null);
             db.delete("hourly",null,null);
+            db.delete("counter_hourly",null,null);
             for(Map.Entry<String,Long> it:parsed.entrySet()) {
                 ContentValues row=new ContentValues();
                 row.put("day",it.getKey()); row.put("steps",it.getValue());
@@ -281,6 +351,14 @@ public final class StepStore extends SQLiteOpenHelper {
                 row.put("hour",Integer.parseInt(parts[1]));
                 row.put("steps",it.getValue());
                 db.insertOrThrow("hourly",null,row);
+            }
+            for(Map.Entry<String,Long> it:parsedCounterHours.entrySet()) {
+                String[] parts=it.getKey().split("\\|");
+                ContentValues row=new ContentValues();
+                row.put("day",parts[0]);
+                row.put("hour",Integer.parseInt(parts[1]));
+                row.put("steps",it.getValue());
+                db.insertOrThrow("counter_hourly",null,row);
             }
             db.setTransactionSuccessful();
         } finally { db.endTransaction();store.close(); }
