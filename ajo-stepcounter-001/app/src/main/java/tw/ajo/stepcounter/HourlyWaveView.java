@@ -13,8 +13,8 @@ import java.text.NumberFormat;
 import java.util.Locale;
 
 /**
- * Actual STEP_DETECTOR counts (24 hourly bins). Smooth paths are a drawing
- * interpolation, not invented intermediary measurements.
+ * Observed step counts from sensors, aggregated into 24 clock-hour bins.
+ * The curve passes through EVERY actual point, without overshooting peaks.
  */
 public final class HourlyWaveView extends View {
     private final long[] values=new long[24];
@@ -84,13 +84,14 @@ public final class HourlyWaveView extends View {
             ys[i]=bottom-chartHeight*Math.min((float)values[i]/ceiling,1f);
         }
         curve.moveTo(xs[0],ys[0]);
-        // Midpoint quadratic smoothing does not create new step-count data.
+        // Cubic easing with horizontal tangents at endpoints:
+        // each segment ENDS at xs[i],ys[i], so even sharp peaks equal data.
+        // Unlike midpoint quadratic smoothing, it never undershoots any point.
         for(int i=1;i<24;i++) {
-            float midX=(xs[i-1]+xs[i])/2f;
-            float midY=(ys[i-1]+ys[i])/2f;
-            curve.quadTo(xs[i-1],ys[i-1],midX,midY);
+            float handle=(xs[i]-xs[i-1])*0.35f;
+            curve.cubicTo(xs[i-1]+handle,ys[i-1],
+                    xs[i]-handle,ys[i],xs[i],ys[i]);
         }
-        curve.lineTo(xs[23],ys[23]);
         Path area=new Path(curve);
         area.lineTo(xs[23],bottom);
         area.lineTo(xs[0],bottom);

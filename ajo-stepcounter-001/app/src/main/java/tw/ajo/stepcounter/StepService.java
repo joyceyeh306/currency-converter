@@ -29,6 +29,7 @@ public final class StepService extends Service implements SensorEventListener {
     private SensorManager manager;
     private Sensor counter;
     private Sensor detector;
+    private StepStore detectorStore;
     public static volatile boolean hourlySensorReady=false;
     private long lastUiUpdate=0;
     public static volatile boolean running=false;
@@ -112,7 +113,16 @@ public final class StepService extends Service implements SensorEventListener {
     @Override public void onSensorChanged(SensorEvent event) {
         if(event.values.length==0)return;
         if(event.sensor.getType()==Sensor.TYPE_STEP_DETECTOR) {
-            if(event.values[0]>0f) StepStore.recordDetector(this,event.timestamp);
+            if(event.values[0]>0f) {
+                try {
+                    if(detectorStore==null) detectorStore=new StepStore(this);
+                    detectorStore.recordDetectorEvent(event.timestamp);
+                } catch(Exception e) {
+                    // Detector cannot interrupt the independent daily counter.
+                    getSharedPreferences("ajo",MODE_PRIVATE).edit()
+                        .putString("hourly_error",e.getClass().getSimpleName()).apply();
+                }
+            }
             return;
         }
         if(event.sensor.getType()!=Sensor.TYPE_STEP_COUNTER)return;
@@ -130,6 +140,10 @@ public final class StepService extends Service implements SensorEventListener {
     @Override public void onAccuracyChanged(Sensor sensor,int accuracy) {}
     @Override public void onDestroy() {
         if(manager!=null) manager.unregisterListener(this);
+        if(detectorStore!=null) {
+            detectorStore.close();
+            detectorStore=null;
+        }
         sensorReady=false;hourlySensorReady=false;running=false;
         StepWidget.updateAll(this);
         super.onDestroy();
