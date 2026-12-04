@@ -1,0 +1,25 @@
+name: Ajo BigCard v1.1.9 build
+on:
+  push:
+    branches:
+      - ajo-bigcard-v119-build
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build release APK
+        working-directory: ajo-bigcard-v119
+        run: gradle --no-daemon :app:assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ajo-bigcard-v119-unsigned
+          path: ajo-bigcard-v119/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
