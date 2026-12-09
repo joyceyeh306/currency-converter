@@ -1,0 +1,50 @@
+name: Build Ajo Travel 110.5 backup repair
+on:
+  push:
+    branches: [ajo-travel-1105-build]
+    paths:
+      - '.github/workflows/build-ajo-travel-1105.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout isolated repair branch
+        uses: actions/checkout@v4
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android SDK and licenses
+        run: |
+          SDKMANAGER=/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+      - name: Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Restore verified v110.5 source
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          unzip -q backup-build/ajo-travel_110.5_source.zip -d work
+          test -f work/ajo-travel_1105/app/src/main/java/tw/ajo/travelnotebook/MainActivity.java
+          test -f work/ajo-travel_1105/app/src/main/assets/index.html
+          grep -q 'versionCode 215' work/ajo-travel_1105/app/build.gradle
+      - name: Build Android unsigned release APK
+        run: |
+          set -euo pipefail
+          cd work/ajo-travel_1105
+          gradle :app:assembleRelease --no-daemon --stacktrace
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+      - name: Upload unsigned build for original-signature signing
+        uses: actions/upload-artifact@v4
+        with:
+          name: ajo-travel-1105-unsigned
+          path: work/ajo-travel_1105/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
