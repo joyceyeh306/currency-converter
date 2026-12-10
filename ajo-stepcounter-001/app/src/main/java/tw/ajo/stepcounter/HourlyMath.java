@@ -7,14 +7,14 @@ import java.time.ZonedDateTime;
 /** Pure-Java rules for assigning a STEP_COUNTER delta to an actual hour. */
 public final class HourlyMath {
     private HourlyMath() {}
-    private static final long MAX_GAP_NS=30L*60L*1000000000L;
+    private static final long MAX_GAP_NS=60L*60L*1000000000L;
     private static final double MAX_STEPS_PER_SECOND=5.0;
 
     /**
      * A step-counter event reports the time of its last step, NOT timestamps
      * for every step in the delta. We only assign the full delta if we have
-     * consecutive samples in the same local clock hour and the interval is
-     * short enough to support that attribution. Otherwise, leave it unknown.
+     * consecutive samples within the exact same local clock hour; longer
+     * gaps across hours remain unknown, never invented. Otherwise, leave it unknown.
      */
     public static boolean reliable(
             boolean sameBoot,long previousElapsedNs,long currentElapsedNs,

@@ -37,6 +37,7 @@ import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /** One offline, dependency-free Activity. No location/network permission needed. */
 public final class MainActivity extends Activity {
@@ -213,7 +214,7 @@ public final class MainActivity extends Activity {
         LinearLayout header=row();
         TextView title=text("🐾 ㄚ喬計步器",22,PURPLE,true);
         header.addView(title,new LinearLayout.LayoutParams(0,dp(52),1));
-        TextView v=text("005",12,MUTED,false);
+        TextView v=text("006",12,MUTED,false);
         LinearLayout.LayoutParams versionParams=new LinearLayout.LayoutParams(-2,-2);
         versionParams.rightMargin=dp(8);
         header.addView(v,versionParams);
@@ -437,14 +438,20 @@ public final class MainActivity extends Activity {
     /** A drill-down only. The source of truth for daily totals stays in 003's days table. */
     private void detail() {
         LocalDate day=selectedDay;
-        boolean hasDay,hasHourly;
+        boolean hasDay,hasHourly,fromV6;
         long total;
         long[] hours;
+        Map<String,Long> diag;
+        String sensorMode,sensorFifo;
         try(StepStore store=new StepStore(this)) {
             hasDay=store.hasDay(day);
             total=hasDay?store.day(day):0;
             hasHourly=store.hasHourly(day);
             hours=store.hourly(day);
+            fromV6=store.inV6Period(day);
+            diag=store.diagnostics(day);
+            sensorMode=store.sensorMode();
+            sensorFifo=store.sensorFifo();
         }
         Button back=btn("‹ 返回"+(detailReturnTab==0?"今日":"歷史紀錄"),LILAC,false,()->closeDay());
         add(content,back,-1,45);
@@ -481,12 +488,12 @@ public final class MainActivity extends Activity {
                 add(chartCard,mismatch,-1,-2);
                 gap(chartCard,8);
             }
-            TextView caveat=text("005 同時參考逐步事件與短間隔的累積步數，同一時段不把兩種感測器的數字相加。無法確認時間的步數不會硬塞進波型圖，圖上的 0 也可能代表漏記。",12,MUTED,false);
+            TextView caveat=text("006 以感測器的實際時間區間判斷重疊步數，避免直接相加造成重複，也避免同小時不同區間只取最大值而漏算。仍無法確認時段的步數不會硬塞進圖表。",12,MUTED,false);
             caveat.setLineSpacing(dp(2),1f);add(chartCard,caveat,-1,-2);
         } else {
             TextView empty=text("這一天尚未有每小時步數資料",16,INK,true);
             empty.setGravity(Gravity.CENTER);add(chartCard,empty,-1,70);
-            TextView why=text("004 版開始才有逐時紀錄，005 新增累積計步器輔助記錄。舊紀錄無法回推真實時段。",13,MUTED,false);
+            TextView why=text("004 開始有逐時紀錄，005 增加累積計步輔助，006 改用時間區間去重並加上診斷。更早的舊紀錄不能回推出精確時間。",13,MUTED,false);
             why.setLineSpacing(dp(3),1f);add(chartCard,why,-1,-2);
             if(hasDay && total>0) {
                 gap(chartCard,8);
@@ -503,7 +510,7 @@ public final class MainActivity extends Activity {
         if(hasHourly) {
             LinearLayout lines=card(LILAC);
             infoRow(lines,"24 小時步數明細",
-                    "005 結合逐步事件和時間可靠的累積計步器增量，重疊的步數不重複相加。背景中斷或較長時間空窗的步數會列為『無法確認時段』。0 不一定代表完全沒走路。");
+                    "006 依據逐步事件的時間戳記，扣除每個累積計步區間已涵蓋的步數，再補入缺少的步數；兩個不重疊的區間不會被錯誤合併。跨小時或缺少起點的區間仍保留為未分配。");
             gap(lines,7);
             for(int at=0;at<24;at+=2) {
                 LinearLayout row=row();
@@ -527,6 +534,40 @@ public final class MainActivity extends Activity {
                 lines.addView(row,lineParams);
             }
             fullCard(lines);
+        }
+        if(fromV6) {
+            LinearLayout diagnosis=card(WHITE);
+            add(diagnosis,text("006 感測器診斷",17,PURPLE,true),-1,36);
+            if(day.equals(LocalDate.now())) {
+                infoRow(diagnosis,"目前逐步感測器",
+                        sensorMode+(sensorFifo.isEmpty()?"":"，硬體緩衝 "+sensorFifo+" 筆"));
+            }
+            long det=diag.getOrDefault("detector_events",0L);
+            long lag=diag.getOrDefault("detector_max_lag_ms",0L);
+            long late=diag.getOrDefault("detector_lag_over_30s",0L);
+            infoRow(diagnosis,"已收到逐步事件",
+                    fmt(det)+" 次；最大延遲 "+fmt(lag/1000L)+" 秒；延遲超過 30 秒 "+fmt(late)+" 次");
+            long counter=diag.getOrDefault("counter_events",0L);
+            long eligible=diag.getOrDefault("counter_eligible_steps",0L);
+            infoRow(diagnosis,"累積計步器回報",
+                    fmt(counter)+" 次；有時間依據的增量 "+fmt(eligible)+" 步（已與逐步事件去重）");
+            long cross=diag.getOrDefault("unknown_cross_hour",0L);
+            long base=diag.getOrDefault("unknown_baseline",0L);
+            long reboot=diag.getOrDefault("unknown_reboot",0L);
+            long implausible=diag.getOrDefault("unknown_cadence",0L);
+            infoRow(diagnosis,"無法分配的已知原因",
+                    "跨小時 "+fmt(cross)+" 步；缺少連續基準 "+fmt(base)+
+                    " 步；重開機 "+fmt(reboot)+" 步；時間異常 "+fmt(implausible)+" 步");
+            long wakes=diag.getOrDefault("wakeup_registration",0L);
+            long normal=diag.getOrDefault("regular_registration",0L);
+            long stops=diag.getOrDefault("service_stop",0L);
+            infoRow(diagnosis,"背景服務狀況",
+                    "喚醒型註冊 "+fmt(wakes)+" 次；一般型註冊 "+fmt(normal)+
+                    " 次；服務停止 "+fmt(stops)+" 次");
+            TextView help=text("以上為新版開始記錄的診斷，並非已遺失步數的證明。若手機不提供喚醒型感測器，仍會使用原本的硬體感測器。",12,MUTED,false);
+            help.setLineSpacing(dp(2),1f);
+            add(diagnosis,help,-1,-2);
+            fullCard(diagnosis);
         }
         gap(content,12);
     }

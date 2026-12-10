@@ -1,4 +1,4 @@
-name: Build Step Counter 005 original compatible signature
+name: Build Step Counter 006 original compatible signature
 on:
   push:
     branches: [ajo-step-004-parallel]
@@ -14,7 +14,7 @@ jobs:
   android:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout stepcounter 005 branch
+      - name: Checkout stepcounter 006 branch
         uses: actions/checkout@v4
         with:
           persist-credentials: true
@@ -35,12 +35,15 @@ jobs:
             ajo-stepcounter-001/app/src/main/java/tw/ajo/stepcounter/StepMath.java \
             ajo-stepcounter-001/app/src/main/java/tw/ajo/stepcounter/GoalMath.java \
             ajo-stepcounter-001/app/src/main/java/tw/ajo/stepcounter/HourlyMath.java \
+            ajo-stepcounter-001/app/src/main/java/tw/ajo/stepcounter/IntervalMerge.java \
             ajo-stepcounter-001/tests/StepMathTest.java \
             ajo-stepcounter-001/tests/GoalMathTest.java \
-            ajo-stepcounter-001/tests/HourlyMathTest.java
+            ajo-stepcounter-001/tests/HourlyMathTest.java \
+            ajo-stepcounter-001/tests/IntervalMergeTest.java
           java -cp /tmp/step-test StepMathTest
           java -cp /tmp/step-test GoalMathTest
           java -cp /tmp/step-test HourlyMathTest
+          java -cp /tmp/step-test IntervalMergeTest
       - name: Restore 004 compatible private signing key
         uses: actions/cache@v4
         with:
@@ -58,7 +61,7 @@ jobs:
             echo "::error::Signing certificate changed. Upgrade stopped."
             exit 1
           fi
-      - name: Compile signed 005 APK
+      - name: Compile signed 006 APK
         working-directory: ajo-stepcounter-001
         env:
           AJO_STEP_KEYSTORE: /home/runner/.android/ajo-step-004-parallel.jks
@@ -68,7 +71,7 @@ jobs:
           set -e
           APK=ajo-stepcounter-001/app/build/outputs/apk/release/app-release.apk
           $ANDROID_HOME/build-tools/35.0.0/apksigner verify --verbose "$APK"
-          $ANDROID_HOME/build-tools/35.0.0/aapt dump badging "$APK" | grep -F "package: name='tw.ajo.stepcounter.parallel004' versionCode='5' versionName='005'"
+          $ANDROID_HOME/build-tools/35.0.0/aapt dump badging "$APK" | grep -F "package: name='tw.ajo.stepcounter.parallel004' versionCode='6' versionName='006'"
           ACTUAL=$($ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs "$APK" | sed -n 's/Signer #1 certificate SHA-256 digest: //p' | head -n 1)
           EXPECTED=e15b7766570c16b9ba695d658d36aba514e00d4bc02f35c67556d8cf4c878faa
           if [ "$ACTUAL" != "$EXPECTED" ]; then
@@ -79,9 +82,9 @@ jobs:
         run: |
           set -e
           mkdir -p deliver
-          cp ajo-stepcounter-001/app/build/outputs/apk/release/app-release.apk deliver/ajo-stepcounter_005.apk
-          zip -rq deliver/ajo-stepcounter_005_source.zip ajo-stepcounter-001 -x '*/build/*' '*/.gradle/*' '*.gradle.lockfile'
-          printf '%s\n' 'Version 005 updates installed 004 parallel (tw.ajo.stepcounter.parallel004) in place. Before installing, export a 004 JSON backup and keep a second copy. Do NOT uninstall 004 and do NOT clear app data. 003 is a separate unchanged app.' > deliver/BEFORE_INSTALL.txt
+          cp ajo-stepcounter-001/app/build/outputs/apk/release/app-release.apk deliver/ajo-stepcounter_006.apk
+          zip -rq deliver/ajo-stepcounter_006_source.zip ajo-stepcounter-001 -x '*/build/*' '*/.gradle/*' '*.gradle.lockfile'
+          printf '%s\n' 'Version 006 updates installed 004 parallel (tw.ajo.stepcounter.parallel004) in place. Before installing, export a 004 JSON backup and keep a second copy. Do NOT uninstall 004 and do NOT clear app data. 003 is a separate unchanged app.' > deliver/BEFORE_INSTALL.txt
           ls -lh deliver
       - name: Upload APK and full source archive
         uses: actions/upload-artifact@v4
@@ -92,12 +95,12 @@ jobs:
       - name: Publish stable filenames to isolated branch
         run: |
           mkdir -p release
-          cp deliver/ajo-stepcounter_005.apk release/ajo-stepcounter_005.apk
-          cp deliver/ajo-stepcounter_005_source.zip release/ajo-stepcounter_005_source.zip
+          cp deliver/ajo-stepcounter_006.apk release/ajo-stepcounter_006.apk
+          cp deliver/ajo-stepcounter_006_source.zip release/ajo-stepcounter_006_source.zip
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add release/ajo-stepcounter_005.apk release/ajo-stepcounter_005_source.zip
+          git add release/ajo-stepcounter_006.apk release/ajo-stepcounter_006_source.zip
           if ! git diff --cached --quiet; then
-            git commit -m "Publish Step Counter 005 APK and full source ZIP"
+            git commit -m "Publish Step Counter 006 APK and full source ZIP"
             git push
           fi

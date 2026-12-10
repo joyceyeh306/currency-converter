@@ -18,8 +18,10 @@ public final class HourlyMathTest {
                 a,b,4000,seoul),"impossible cadence rejected");
         expect(!HourlyMath.reliable(false,1_000_000_000L,ns+1_000_000_000L,
                 a,b,850,seoul),"boot changed rejected");
-        expect(!HourlyMath.reliable(true,1_000_000_000L,40L*60*1000000000L,
-                a,b,850,seoul),"long gap rejected");
+        expect(HourlyMath.reliable(true,1_000_000_000L,40L*60*1000000000L,
+                ms("2026-12-02T11:01:00Z"),
+                ms("2026-12-02T11:41:00Z"),850,seoul),
+                "same-hour 40 minute gap can still be accurately attributed");
         expect(!HourlyMath.reliable(true,1_000_000_000L,ns+1_000_000_000L,
                 a,ms("2026-12-02T12:00:00Z"),850,seoul),"cross hour rejected");
         expect(HourlyMath.observed(300,800)==800,"counter augments detector");
