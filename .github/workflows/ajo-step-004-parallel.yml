@@ -83,13 +83,13 @@ jobs:
           set -e
           mkdir -p deliver
           cp ajo-stepcounter-001/app/build/outputs/apk/release/app-release.apk deliver/ajo-stepcounter_006.apk
-          zip -rq deliver/ajo-stepcounter_006_source.zip ajo-stepcounter-001 -x '*/build/*' '*/.gradle/*' '*.gradle.lockfile'
+          zip -rq deliver/ajo-stepcounter_006_source.zip ajo-stepcounter-001 .github/workflows/ajo-step-004-parallel.yml -x '*/build/*' '*/.gradle/*' '*.gradle.lockfile'
           printf '%s\n' 'Version 006 updates installed 004 parallel (tw.ajo.stepcounter.parallel004) in place. Before installing, export a 004 JSON backup and keep a second copy. Do NOT uninstall 004 and do NOT clear app data. 003 is a separate unchanged app.' > deliver/BEFORE_INSTALL.txt
           ls -lh deliver
       - name: Upload APK and full source archive
         uses: actions/upload-artifact@v4
         with:
-          name: ajo-stepcounter-005
+          name: ajo-stepcounter-006
           path: deliver/*
           if-no-files-found: error
       - name: Publish stable filenames to isolated branch
