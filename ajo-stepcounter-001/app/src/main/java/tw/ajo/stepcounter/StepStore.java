@@ -184,9 +184,17 @@ public final class StepStore extends SQLiteOpenHelper {
             long previousWall=parseLong(getState(db,"sample_time"),-1);
             db.execSQL("INSERT OR IGNORE INTO days(day,steps) VALUES(?,0)",new Object[]{day});
             if(delta>0) {
-                db.execSQL("UPDATE days SET steps=steps+? WHERE day=?",new Object[]{delta,day});
-                if(!oldDay.isEmpty()&&!oldDay.equals(day))
+                // A cumulative counter reports a total since boot, not separate
+                // calendar-day totals. When no reading spans midnight, its
+                // delta CANNOT be assigned to either date with confidence.
+                // Preserve it separately instead of inflating the next day.
+                if(!DayAttribution.sameCalendarDay(oldDay,day)) {
+                    increase(db,day,"unknown_calendar_day_steps",delta);
+                    increase(db,day,"unknown_calendar_day_events",1);
                     putState(db,"boundary_warning",day);
+                } else {
+                    db.execSQL("UPDATE days SET steps=steps+? WHERE day=?",new Object[]{delta,day});
+                }
                 // V6 interval provenance prevents combining steps recorded in
                 // disjoint windows by the two hardware sensors.
                 String v6Boot=getState(db,"v6_prev_boot");
@@ -194,7 +202,7 @@ public final class StepStore extends SQLiteOpenHelper {
                 long v6PrevNs=parseLong(getState(db,"v6_prev_ns"),-1);
                 long v6PrevWall=parseLong(getState(db,"v6_prev_wall"),-1);
                 boolean sameBaseline=StepMath.newSteps(v6Boot,v6Raw,boot,counter)==delta;
-                if(sameBaseline && HourlyMath.reliable(
+                if(DayAttribution.sameCalendarDay(oldDay,day) && sameBaseline && HourlyMath.reliable(
                         boot.equals(v6Boot),v6PrevNs,eventElapsedNanos,
                         v6PrevWall,eventTime,delta,ZoneId.systemDefault())) {
                     ContentValues segment=new ContentValues();
@@ -206,10 +214,12 @@ public final class StepStore extends SQLiteOpenHelper {
                     db.insertWithOnConflict("v6_counter",null,segment,SQLiteDatabase.CONFLICT_IGNORE);
                     increase(db,day,"counter_eligible_steps",delta);
                 } else {
-                    String reason=sameBaseline?reasonForUnallocated(
-                            v6Boot,boot,v6PrevNs,eventElapsedNanos,v6PrevWall,eventTime,delta)
-                            :"unknown_baseline";
-                    increase(db,day,reason,delta);
+                    if(DayAttribution.sameCalendarDay(oldDay,day)) {
+                        String reason=sameBaseline?reasonForUnallocated(
+                                v6Boot,boot,v6PrevNs,eventElapsedNanos,v6PrevWall,eventTime,delta)
+                                :"unknown_baseline";
+                        increase(db,day,reason,delta);
+                    }
                 }
             }
             putState(db,"boot",boot);
@@ -551,7 +561,7 @@ public final class StepStore extends SQLiteOpenHelper {
             }
         }
         Map<String,Long> parsedCounterHours=new HashMap<>();
-        if(backupVersion==3) {
+        if(backupVersion>=3) {
             JSONArray data=root.getJSONArray("counter_hourly");
             if(data.length()>720000)throw new JSONException("計步器時段紀錄筆數過多");
             for(int i=0;i<data.length();i++) {
@@ -617,7 +627,11 @@ public final class StepStore extends SQLiteOpenHelper {
                 String day=row.getString("day"),boot=row.getString("boot");
                 int hour=row.getInt("hour");
                 long ns=row.getLong("elapsed"),delay=row.getLong("delay");
-                if(!parsed.containsKey(day)||hour<0||hour>=24||ns<=0||delay<0
+                try {
+                    if(!LocalDate.parse(day).toString().equals(day))
+                        throw new IllegalArgumentException("Invalid date");
+                } catch(Exception invalid){throw new JSONException("逐步日期不合法");}
+                if(hour<0||hour>=24||ns<=0||delay<0
                         ||boot.length()<1||boot.length()>100)
                     throw new JSONException("逐步時間資料不合法");
                 ContentValues cv=new ContentValues();
@@ -630,7 +644,11 @@ public final class StepStore extends SQLiteOpenHelper {
                 String day=row.getString("day"),boot=row.getString("boot");
                 int hour=row.getInt("hour");
                 long startNs=row.getLong("start"),endNs=row.getLong("end"),steps=row.getLong("steps");
-                if(!parsed.containsKey(day)||hour<0||hour>=24||startNs<=0
+                try {
+                    if(!LocalDate.parse(day).toString().equals(day))
+                        throw new IllegalArgumentException("Invalid date");
+                } catch(Exception invalid){throw new JSONException("計步區間日期不合法");}
+                if(hour<0||hour>=24||startNs<=0
                         ||endNs<=startNs||steps<=0||steps>10000000L
                         ||boot.length()<1||boot.length()>100)
                     throw new JSONException("累積時間區間資料不合法");
@@ -643,8 +661,12 @@ public final class StepStore extends SQLiteOpenHelper {
                 JSONObject row=v6Diag.getJSONObject(i);
                 String day=row.getString("day"),metric=row.getString("metric");
                 long value=row.getLong("value");
-                if(!parsed.containsKey(day)||metric.length()<1||metric.length()>100
-                        ||value<0)throw new JSONException("診斷紀錄不合法");
+                try {
+                    if(!LocalDate.parse(day).toString().equals(day))
+                        throw new IllegalArgumentException("Invalid date");
+                } catch(Exception invalid){throw new JSONException("診斷日期不合法");}
+                if(metric.length()<1||metric.length()>100||value<0)
+                    throw new JSONException("診斷紀錄不合法");
                 ContentValues cv=new ContentValues();
                 cv.put("day",day);cv.put("metric",metric);cv.put("value",value);
                 db.insertOrThrow("v6_diag",null,cv);

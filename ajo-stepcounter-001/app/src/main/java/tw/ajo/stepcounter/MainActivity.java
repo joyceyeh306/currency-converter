@@ -268,13 +268,14 @@ public final class MainActivity extends Activity {
     }
     private void home() {
         LocalDate today=LocalDate.now();
-        long steps,week,mon,updated;
+        long steps,week,mon,updated,unknownAcrossDays;
         String warning;
         try(StepStore s=new StepStore(this)) {
             steps=s.day(today);
             week=s.sum(today.minusDays(6),today);
             mon=s.sum(today.withDayOfMonth(1),today);
             updated=s.lastSample(); warning=s.warningDate();
+            unknownAcrossDays=s.diagnostics(today).getOrDefault("unknown_calendar_day_steps",0L);
         }
         LinearLayout hero=card(YELLOW);
         TextView date=text(today.getMonthValue()+"月"+today.getDayOfMonth()+"日 · 今天",15,PURPLE,true);
@@ -287,6 +288,16 @@ public final class MainActivity extends Activity {
         gap(hero,8);
         TextView status=text("● "+statusText(),13,StepService.running&&StepService.sensorReady?Color.rgb(28,105,78):MUTED,false);
         status.setGravity(Gravity.CENTER);add(hero,status,-1,34);
+        TextView last=text(updated>0
+                ? "最後計步器回報 "+new java.text.SimpleDateFormat("MM/dd HH:mm",Locale.TAIWAN)
+                    .format(new java.util.Date(updated))
+                : "尚未收到累積計步器回報",11,MUTED,false);
+        last.setGravity(Gravity.CENTER);add(hero,last,-1,27);
+        if(unknownAcrossDays>0) {
+            TextView note=text("跨日無法確認 "+fmt(unknownAcrossDays)+" 步（未強制分配日期）",
+                    12,PURPLE,true);
+            note.setGravity(Gravity.CENTER);add(hero,note,-1,32);
+        }
         fullCard(hero);
 
         LinearLayout stats=row();

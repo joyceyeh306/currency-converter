@@ -17,8 +17,14 @@ public final class BootReceiver extends BroadcastReceiver {
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             if(StepService.enabled(context)) StepService.start(context);
         }
-        if(MIDNIGHT.equals(action) && StepService.running && StepService.sensorReady) {
-            try(StepStore store=new StepStore(context)) { store.ensureToday(); }
+        if(MIDNIGHT.equals(action) && StepService.enabled(context)) {
+            // Previous versions skipped the entire date when the OEM killed
+            // the foreground service. Try to recover on the existing midnight
+            // alarm; Android may still disallow background FGS launches.
+            if(!StepService.running || !StepService.sensorReady) StepService.start(context);
+            if(StepService.running && StepService.sensorReady) {
+                try(StepStore store=new StepStore(context)) { store.ensureToday(); }
+            }
         }
         StepWidget.updateAll(context);
         scheduleMidnight(context);

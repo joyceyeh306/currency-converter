@@ -35,6 +35,8 @@ public final class StepService extends Service implements SensorEventListener {
     private Sensor detector;
     private HandlerThread sensorThread;
     private Handler sensorHandler;
+    private HandlerThread counterThread;
+    private Handler counterHandler;
     private final ArrayList<StepStore.DetectorSample> pendingSteps=new ArrayList<>();
     private final Runnable scheduledFlush=this::flushDetector;
     private long lastFlushMs=0;
@@ -81,14 +83,20 @@ public final class StepService extends Service implements SensorEventListener {
             else startForeground(NOTIFICATION_ID,n);
             if(manager==null) {
                 manager=(SensorManager)getSystemService(SENSOR_SERVICE);
-                sensorThread=new HandlerThread("AjoStepSensors",Process.THREAD_PRIORITY_BACKGROUND);
+                sensorThread=new HandlerThread("AjoStepDetector",Process.THREAD_PRIORITY_BACKGROUND);
                 sensorThread.start();
                 sensorHandler=new Handler(sensorThread.getLooper());
+                // Do not run the authoritative daily counter on the same queue as
+                // batched detector SQLite writes: separate delivery & processing.
+                counterThread=new HandlerThread("AjoStepCounter",Process.THREAD_PRIORITY_DEFAULT);
+                counterThread.start();
+                counterHandler=new Handler(counterThread.getLooper());
                 counter=manager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
                 if(counter!=null) sensorReady=manager.registerListener(this,counter,
-                        SensorManager.SENSOR_DELAY_NORMAL,0,sensorHandler);
+                        SensorManager.SENSOR_DELAY_NORMAL,0,counterHandler);
             }
             if(detector==null && manager!=null) {
+                try {
                 // getDefaultSensor(type) normally selects NON wake-up detector.
                 // Prefer wake-up variant when the OEM supplies one; batch only
                 // if a hardware FIFO exists to avoid waking the CPU each step.
@@ -120,6 +128,12 @@ public final class StepService extends Service implements SensorEventListener {
                     hourlySensorReady=false;
                     getSharedPreferences("ajo",MODE_PRIVATE).edit()
                             .putString("hourly_error","手機未提供逐步感測器").apply();
+                }
+                } catch(Exception detectorError) {
+                    // An optional hourly sensor must NEVER stop the daily counter.
+                    hourlySensorReady=false;
+                    getSharedPreferences("ajo",MODE_PRIVATE).edit()
+                            .putString("hourly_error",detectorError.getClass().getSimpleName()).apply();
                 }
             }
             if(!sensorReady) {
@@ -169,14 +183,22 @@ public final class StepService extends Service implements SensorEventListener {
         }
         if(event.sensor.getType()!=Sensor.TYPE_STEP_COUNTER)return;
         long raw=(long)event.values[0];
-        long previousToday;
-        try(StepStore store=new StepStore(this)) { previousToday=store.day(LocalDate.now()); }
-        long today=StepStore.record(this,raw,event.timestamp);
-        StepGoals.notifyReached(this,previousToday,today);
-        long now=SystemClock.elapsedRealtime();
-        if(now-lastUiUpdate>=7000) {
-            lastUiUpdate=now;
-            StepWidget.updateAll(this);
+        try {
+            long previousToday;
+            try(StepStore store=new StepStore(this)) { previousToday=store.day(LocalDate.now()); }
+            long today=StepStore.record(this,raw,event.timestamp);
+            StepGoals.notifyReached(this,previousToday,today);
+            long now=SystemClock.elapsedRealtime();
+            if(now-lastUiUpdate>=7000) {
+                lastUiUpdate=now;
+                StepWidget.updateAll(this);
+            }
+        } catch(Exception counterError) {
+            // Keep the foreground service and sensor registration alive.
+            // A later sample can still be saved if SQLite temporarily failed.
+            getSharedPreferences("ajo",MODE_PRIVATE).edit()
+                    .putString("last_error",counterError.getClass().getSimpleName())
+                    .putLong("last_error_at",System.currentTimeMillis()).apply();
         }
     }
     private void flushDetector() {
@@ -203,6 +225,7 @@ public final class StepService extends Service implements SensorEventListener {
                 thread.quitSafely();
             });
         }
+        if(counterThread!=null)counterThread.quitSafely();
         try { StepStore.recordStop(this); } catch(Exception ignored) {}
         sensorReady=false;hourlySensorReady=false;running=false;
         StepWidget.updateAll(this);
