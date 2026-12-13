@@ -74,7 +74,7 @@ jobs:
           set -e
           APK=ajo-stepcounter-001/app/build/outputs/apk/release/app-release.apk
           $ANDROID_HOME/build-tools/35.0.0/apksigner verify --verbose "$APK"
-          $ANDROID_HOME/build-tools/35.0.0/aapt dump badging "$APK" | grep -F "package: name='tw.ajo.stepcounter.parallel004' versionCode='6' versionName='007'"
+          $ANDROID_HOME/build-tools/35.0.0/aapt dump badging "$APK" | grep -F "package: name='tw.ajo.stepcounter.parallel004' versionCode='7' versionName='007'"
           ACTUAL=$($ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs "$APK" | sed -n 's/Signer #1 certificate SHA-256 digest: //p' | head -n 1)
           EXPECTED=e15b7766570c16b9ba695d658d36aba514e00d4bc02f35c67556d8cf4c878faa
           if [ "$ACTUAL" != "$EXPECTED" ]; then
